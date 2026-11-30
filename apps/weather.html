@@ -40,14 +40,17 @@
 
             <!-- Navigation links (hidden by default) -->
             <div id="myLinks">
+                <!-- Applications -->
                 <a href="/apps/starchart.html"><p>Star Chart</p></a>
                 <a href="/apps/solarsystem.html"><p>Solar System</p></a>
-                <a href="/apps/astroweather.html"><p>Obs. Report</p></a>
+                <a href="/apps/astroweather.html"><p>Astro Obs. Report</p></a>
+                <a href="/apps/astroweather.html"><p>Astro Almanac</p></a>
                 <a href="/apps/fulldisk.html"><p>Fulldisk View</p></a>
                 <a href="/apps/mesoview.html"><p>Meso View</p></a>
                 <a href="/apps/launches.html"><p>Launches</p></a>
                 <a href="/apps/issview.html"><p>ISS Tracker</p></a>
                 <a href="/apps/satview.html"><p>Satellite View</p></a>
+                <!-- Website Pages -->
                 <a href="/Research.html"><p>Research</p></a>
                 <a href="/Education.html"><p>Education</p></a>
                 <a href="/Projects.html"><p>Projects</p></a>
@@ -99,6 +102,8 @@
 <main class="page-content" aria-label="Content">
       <div class="wrapper">
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 
 <style>
 .wx{
@@ -185,6 +190,25 @@
 .wx-media-note,.wx-media-msg{font-size:11px;opacity:.7;margin-top:6px}
 .wx-graph-card{margin-top:16px}
 
+/* radar + sky cover map */
+.wx-map-card{margin-top:16px}
+.wx-map{height:460px;border-radius:8px;overflow:hidden;position:relative;z-index:0;isolation:isolate}
+.wx-dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.88) saturate(.7)}
+.wx-seg{display:flex;gap:0}
+.wx-seg button{padding:4px 10px;font-size:12px;border:1px solid var(--line);background:rgba(255,255,255,.5);cursor:pointer}
+.wx-seg button:first-child{border-radius:6px 0 0 6px}
+.wx-seg button:last-child{border-radius:0 6px 6px 0;border-left:0}
+.wx-seg button.on{background:#2f6fd0;color:#fff;border-color:#2f6fd0}
+.wx-mapbar{display:flex;align-items:center;gap:10px;margin-top:8px}
+.wx-mapbar button{min-width:64px;padding:4px 8px;font-size:12px}
+.wx-mapbar input[type=range]{flex:1;min-width:0}
+.wx-frame-label{font-size:12px;min-width:110px;text-align:right;white-space:nowrap}
+.wx-legend{font-size:11px;opacity:.8;margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wx-legend[hidden]{display:none}
+.wx-ramp{display:inline-block;width:110px;height:8px;border-radius:4px}
+.wx-ramp-radar{background:linear-gradient(90deg,#3ddc4a,#2aa22a,#f4e422,#f08a1c,#e02020,#c01090)}
+.wx-ramp-sky{background:linear-gradient(90deg,#1b2230,#6b778c,#eef2fa)}
+
 @media (max-width:900px){
   .wx-layout{grid-template-columns:1fr}
 }
@@ -195,6 +219,8 @@
   .wx-day-row .wx-icon{display:none}
   .wx-day-detail{margin-left:0}
   .wx-h-hum{display:none}
+  .wx-map{height:360px}
+  .wx-frame-label{min-width:80px}
 }
 </style>
 
@@ -252,18 +278,34 @@
         <h3>7-day forecast <small style="font-weight:400;opacity:.7">(tap a day for details)</small></h3>
         <div id="wx-daily"></div>
       </section>
-
-      <section class="wx-card wx-media" id="wx-radar-card" hidden>
-        <div class="wx-cardhead">
-          <h3 id="wx-radar-title">Radar</h3>
-          <a id="wx-radar-link" href="https://radar.weather.gov" target="_blank" rel="noopener">Interactive radar &#8599;</a>
-        </div>
-        <img id="wx-radar" alt="Animated local NWS radar loop">
-        <p id="wx-radar-msg" class="wx-media-msg" hidden>The radar loop couldn't be loaded right now.</p>
-        <p class="wx-media-note">Animated loop of recent scans; refreshes about every 5 minutes.</p>
-      </section>
     </div>
   </div>
+
+  <section class="wx-card wx-map-card" id="wx-map-card" hidden>
+    <div class="wx-cardhead">
+      <h3>Radar &amp; sky cover</h3>
+      <div class="wx-seg" role="group" aria-label="Map layer">
+        <button type="button" data-mode="radar" class="on">Radar (past hour)</button>
+        <button type="button" data-mode="sky">Sky cover forecast (24 h)</button>
+      </div>
+    </div>
+    <div id="wx-map" class="wx-map"></div>
+    <div class="wx-mapbar">
+      <button type="button" id="wx-play" aria-label="Play or pause">Pause</button>
+      <input type="range" id="wx-slider" min="0" max="0" value="0" aria-label="Frame">
+      <span id="wx-frame-label" class="wx-frame-label"></span>
+    </div>
+    <p id="wx-map-status" class="wx-media-msg"></p>
+    <div id="wx-legend-radar" class="wx-legend">
+      <span class="wx-ramp wx-ramp-radar"></span>
+      Base reflectivity: green = light, yellow/orange = moderate, red/purple = heavy.
+      <a href="https://radar.weather.gov" target="_blank" rel="noopener">radar.weather.gov &#8599;</a>
+    </div>
+    <div id="wx-legend-sky" class="wx-legend" hidden>
+      <span class="wx-ramp wx-ramp-sky"></span>
+      Forecast sky cover: clear (dark) &rarr; overcast (white). Interpolated from NWS gridpoint forecasts at the dots; hover a dot for its value.
+    </div>
+  </section>
 
   <section class="wx-card wx-media wx-graph-card" id="wx-graph-card" hidden>
     <div class="wx-cardhead">
@@ -280,6 +322,7 @@
   </p>
 </main>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script src="/assets/js/weather.js"></script>
 
       </div>
