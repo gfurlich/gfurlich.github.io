@@ -1938,17 +1938,23 @@ const astroInfo = {
     this.lastKey  = key;
     this.fetching = true;
 
-    const [rstt, seasons, twilight] = await Promise.all([
-      fetchUSNO_RSTT(lat, lon),
-      fetchUSNO_Seasons(),
-      fetchUSNO_Twilight(lat, lon),   // ← add this
-    ]);
+    // Moon/sun data drives the visible panel: show it the moment it arrives,
+    // instead of waiting for the slowest of several requests.
+    fetchUSNO_RSTT(lat, lon).then(rstt => {
+      this.rstt     = rstt ?? false;   // false = failed -> panel shows local moon phase (null would mean "still loading")
+      this.fetching = false;
+      if (!rstt) {                      // failed: drop the cached null and retry in 1 min
+        usnoCache.rstt = null;
+        setTimeout(() => { this.lastKey = null; }, 60000);
+      }
+      redrawFn();
+    });
 
-    this.rstt     = rstt;
-    this.seasons  = seasons;
-    this.twilight = twilight;   // ← add this
-    this.fetching = false;
-    redrawFn();
+    // Seasons are not shown right now: fetch quietly, never block the panel.
+    fetchUSNO_Seasons().then(seasons => { this.seasons = seasons; });
+
+    // NOTE: fetchUSNO_Twilight() (scrapes USNO's whole-year HTML table) was removed from
+    // the load path. Its result is unused (astronomicalTwilight() computes locally).
   },
 };
 
@@ -2067,6 +2073,13 @@ const usnoCache = {
   seasons: null,   // { key, data }
 };
 
+/** fetch() that gives up after `ms` so a slow USNO response can't hang the panel */
+function fetchWithTimeout(url, ms = 20000) {
+  const ctrl = new AbortController();
+  const id   = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(id));
+}
+
 /** YYYY-MM-DD from a real (non-offset) Date */
 function dateStringReal() {
   return new Date().toISOString().slice(0, 10);
@@ -2095,7 +2108,7 @@ async function fetchUSNO_RSTT(lat, lon) {
             + `&tz=${tz}`
             + `&ID=starchart`;
   try {
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     const data = json?.properties?.data ?? null;
@@ -2104,6 +2117,7 @@ async function fetchUSNO_RSTT(lat, lon) {
     return data;
   } catch (err) {
     console.warn('USNO RSTT fetch failed:', err, url);
+    usnoCache.lastError = err.name === 'AbortError' ? 'timeout' : (err.message || 'network/CORS');
     usnoCache.rstt = { key, data: null };
     return null;
   }
@@ -2124,7 +2138,7 @@ async function fetchUSNO_Seasons() {
     const urls = [year, year + 1].map(y =>
       `https://aa.usno.navy.mil/api/seasons?year=${y}&tz=${tz}&ID=starchart`
     );
-    const jsons = await Promise.all(urls.map(u => fetch(u).then(r => r.json())));
+    const jsons = await Promise.all(urls.map(u => fetchWithTimeout(u).then(r => r.json())));
     const data  = jsons.flatMap(j => j?.data ?? []);
     usnoCache.seasons = { key, data };
     console.log('USNO Seasons loaded:', data.length, 'events');
@@ -2220,7 +2234,13 @@ function updateAstroInfoOverlay(jd, lat, lon, now) {
       astroEnd   = at.end;
     } else {
       sunRise = sunSet = moonRise = moonSet = 'n/a';
-      phaseDisp = usnoPhaseDisplay(null);
+      const lp  = moonPhaseInfo(jd);
+      phaseDisp = {
+        phaseName:    lp.phaseName,
+        symbol:       lp.symbol,
+        illumination: lp.illumination.toFixed(0) + '%',
+        nextPhase:    `(USNO ${usnoCache.lastError || 'unavailable'}, local estimate)`,
+      };
     }
   } else {
     sunRise = sunSet = moonRise = moonSet = astroBegin = astroEnd = '…';
@@ -2257,15 +2277,20 @@ function updateAstroInfoOverlay(jd, lat, lon, now) {
 
   const el = document.getElementById('moon_info');
   if (!el) return;
+  // el.innerHTML = `
+  //   <div><span class="info-label">Moon:</span>        <span class="info-value">${phaseDisp.symbol} ${phaseDisp.phaseName}  ${phaseDisp.illumination}</span></div>
+  //   <div><span class="info-label"></span>             <span class="info-value">${phaseDisp.nextPhase}</span></div>
+  //   <div><span class="info-label">Moonrise:</span>    <span class="info-value">${moonRise}</span></div>
+  //   <div><span class="info-label">Moonset:</span>     <span class="info-value">${moonSet}</span></div>
+  //   <div><span class="info-label">Sunrise:</span>     <span class="info-value">${sunRise}</span></div>
+  //   <div><span class="info-label">Sunset:</span>      <span class="info-value">${sunSet}</span></div>
+  //   <div><span class="info-label">${nextEv.name}:</span> <span class="info-value">${nextEv.countdown}</span></div>
+  //   <div><span class="info-label"></span>             <span class="info-value">${nextEv.dateStr}</span></div>
+  //   ${astroInfo.fetching ? '<div><span class="info-value">⟳ fetching USNO…</span></div>' : ''}
+  // `;
   el.innerHTML = `
     <div><span class="info-label">Moon:</span>        <span class="info-value">${phaseDisp.symbol} ${phaseDisp.phaseName}  ${phaseDisp.illumination}</span></div>
     <div><span class="info-label"></span>             <span class="info-value">${phaseDisp.nextPhase}</span></div>
-    <div><span class="info-label">Moonrise:</span>    <span class="info-value">${moonRise}</span></div>
-    <div><span class="info-label">Moonset:</span>     <span class="info-value">${moonSet}</span></div>
-    <div><span class="info-label">Sunrise:</span>     <span class="info-value">${sunRise}</span></div>
-    <div><span class="info-label">Sunset:</span>      <span class="info-value">${sunSet}</span></div>
-    <div><span class="info-label">${nextEv.name}:</span> <span class="info-value">${nextEv.countdown}</span></div>
-    <div><span class="info-label"></span>             <span class="info-value">${nextEv.dateStr}</span></div>
     ${astroInfo.fetching ? '<div><span class="info-value">⟳ fetching USNO…</span></div>' : ''}
   `;
 }
@@ -2348,6 +2373,24 @@ function sunBarColors() {
                    : { day: 'rgba(255,205,90,0.85)',   night: 'rgba(40,50,110,0.65)' };
 }
 
+//=== Day / twilight / night bands for the slider bar ===//
+// Ordered by Sun altitude (deg); first band whose `min` is <= altitude wins.
+// Day edge uses SUN_RISE_SET_ALT so it lines up with the sunrise/sunset markers.
+function sunBands() {
+  const c = nightMode
+    ? ['rgba(150, 25, 25, 0.85)', 'rgba(115, 18, 18, 0.85)', 'rgba(80, 10, 10, 0.88)',
+       'rgba(52, 5, 5, 0.90)',    'rgba(30, 0, 0, 0.90)']
+    : ['rgba(255,205,90,0.85)',   'rgba(232,140,80,0.80)',   'rgba(120,95,160,0.75)',
+       'rgba(60,65,135,0.70)',    'rgba(25,30,80,0.85)'];
+  return [
+    { min: SUN_RISE_SET_ALT, color: c[0], label: 'Day' },
+    { min: -6,               color: c[1], label: 'Civil' },
+    { min: -12,              color: c[2], label: 'Nautical' },
+    { min: -18,              color: c[3], label: 'Astro' },
+    { min: -90,              color: c[4], label: 'Night' },
+  ];
+}
+
 //=== Sunrise / sunset marker styles ===//
 // Default style; the <select id="sun-marker-style"> in the HTML overrides it.
 // Options: 'text' | 'compact' | 'arrows' | 'ticks' | 'time' | 'icons' | 'none'
@@ -2416,17 +2459,27 @@ function updateSunSlider(lat, lon) {
   const frac = t => (t - base) / 3600000 / 1;                 // hours from now
   const pct  = t => ((frac(t) - minHrs) / span) * 100;       // 0..100 along slider
 
-  // day/night background bar, hard stops at each event
-  const { day: DAY, night: NIGHT } = sunBarColors();
-  let up = upAtStart, stops = [], last = 0;
-  stops.push(`${up ? DAY : NIGHT} 0%`);
-  events.forEach(e => {
-    const p = pct(e.t).toFixed(2);
-    stops.push(`${up ? DAY : NIGHT} ${p}%`);
-    up = !up;
-    stops.push(`${up ? DAY : NIGHT} ${p}%`);
-  });
-  stops.push(`${up ? DAY : NIGHT} 100%`);
+  // day / twilight / night background bar: sample the Sun's altitude across the
+  // slider window and emit a hard colour stop wherever the band changes.
+  const bands = sunBands();
+  const bandOf = alt => bands.findIndex(b => alt >= b.min);
+  const SAMPLE = 2 * 60000;                                   // 2-minute resolution
+  const t0 = base + minHrs * 3600000, t1 = base + maxHrs * 3600000;
+  const stops = [];
+  let curBand = -1;
+  for (let t = t0; ; t += SAMPLE) {
+    const tc  = Math.min(t, t1);
+    const idx = bandOf(sunAltitude(tc / 86400000 + 2440587.5, lat, lon));
+    if (idx !== curBand) {
+      const p = pct(tc).toFixed(2);
+      if (curBand >= 0) stops.push(`${bands[curBand].color} ${p}%`);   // close previous band
+      stops.push(`${bands[idx].color} ${p}%`);                          // open new band
+      curBand = idx;
+    }
+    if (tc >= t1) break;
+  }
+  stops.push(`${bands[curBand].color} 100%`);
+  const DAY = bands[0].color, NIGHT = bands[4].color;
 
   // thumb is ~16px wide, so the usable track is inset by 8px each side
   const left = p => `calc(8px + (100% - 16px) * ${(p / 100).toFixed(4)})`;
@@ -2445,8 +2498,7 @@ function updateSunSlider(lat, lon) {
       ${style === 'arrows'
         ? `<span><span style="color:${sunTints().rise}">▲</span> Sunrise</span>
            <span><span style="color:${sunTints().set}">▼</span> Sunset</span>` : ''}
-      <span>${sw(DAY)}Day</span>
-      <span>${sw(NIGHT)}Night</span>
+      ${bands.map(b => `<span>${sw(b.color)}${b.label}</span>`).join('')}
     </div>`;
 
   track.innerHTML = `
@@ -2458,6 +2510,66 @@ function updateSunSlider(lat, lon) {
                   box-shadow:0 0 0 1px var(--sc-line, rgba(128,128,128,0.35))"></div>
     </div>`;
 }
+
+//===========================================================
+//  Day / Night Time Bar (above the time-offset slider)
+//===========================================================
+
+// Sun-altitude thresholds (deg). Day edge is -0.833° (refraction + solar radius),
+// the same convention USNO uses for sunrise/sunset.
+// const TIME_BAR_BANDS = [
+//   { min: -0.833, day: '#6ab0f5', night: '#9a2a1a', label: 'Day' },
+//   { min: -6,     day: '#e8905a', night: '#701a10', label: 'Civil twilight' },
+//   { min: -12,    day: '#5a4a8a', night: '#4a0e0a', label: 'Nautical twilight' },
+//   { min: -18,    day: '#2a2a5a', night: '#280605', label: 'Astronomical twilight' },
+//   { min: -90,    day: '#07071a', night: '#0d0000', label: 'Night' },
+// ];
+
+// function sunAltitude(date, lat, lon) {
+//   const jd  = julianDate(date);
+//   const lst = mod360(gmst(jd) + lon);
+//   const { ra, dec } = sunPosition(jd);
+//   return equatorialToHorizontal(ra, dec, lst, lat).alt;
+// }
+
+// const timeBarCache = { key: null };
+
+// function drawTimeBar(params) {
+//   const bar = document.getElementById('toffset-bar');
+//   if (!bar) return;
+
+//   const { lat, lon } = params;
+//   const key = `${lat}|${lon}|${nightMode}|${Math.floor(Date.now() / 60000)}`;
+//   if (timeBarCache.key === key) return;      // only rebuild once a minute
+//   timeBarCache.key = key;
+
+//   const ctx = bar.getContext('2d');
+//   const W = bar.width, H = bar.height;
+//   const t0 = Date.now();
+//   let prevAlt = null;
+//   const events = [];                         // sunrise/sunset x-positions
+
+//   for (let x = 0; x < W; x++) {
+//     const offsetHrs = -24 + 48 * (x / (W - 1));          // matches slider range
+//     const alt = sunAltitude(new Date(t0 + offsetHrs * 3.6e6), lat, lon);
+
+//     const band = TIME_BAR_BANDS.find(b => alt >= b.min);
+//     ctx.fillStyle = nightMode ? band.night : band.day;
+//     ctx.fillRect(x, 0, 1, H);
+
+//     if (prevAlt !== null && (prevAlt < -0.833) !== (alt < -0.833)) {
+//       events.push({ x, rising: alt > prevAlt });
+//     }
+//     prevAlt = alt;
+//   }
+
+//   // sunrise / sunset tick marks
+//   ctx.fillStyle = nightMode ? 'rgba(255,80,80,0.9)' : 'rgba(255,255,255,0.9)';
+//   events.forEach(e => ctx.fillRect(e.x - 1, 0, 2, H));
+
+//   // "now" tick (offset 0 is the center of the bar)
+//   ctx.fillRect(Math.round(W / 2) - 1, H - 5, 2, 5);
+// }
 
 //===========================================================
 //  Main Visual - Sky Plot
@@ -2850,6 +2962,7 @@ canvas.addEventListener('mousemove', e => {
 
 //=== Sunrise/sunset marker style ===//
 document.getElementById('sun-marker-style')?.addEventListener('change', redraw);
+// drawTimeBar(getParams()); 
 
 // document.getElementById('sat-group').addEventListener('change', async e => {
 //   const group = e.target.value;
