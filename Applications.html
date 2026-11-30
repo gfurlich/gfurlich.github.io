@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en"> <!--- Header --->
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>
+        
+        Greg Furlich Applications
+    </title>
+    <meta itemprop="description" name="description" content="Javascript applications for astronomy, space, and weather, developed with agentic AI assistance." />
+    <meta name="author" content="Greg Furlich">
+    <link rel="stylesheet" href="/assets/main.css">
+    <link rel="icon" href="/favicon.png" type="image/png">
+    
+
+    <!-- Color and Font Schemes -->
+    <meta name="color-scheme" content="only light">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+
+    <!-- Bing Webmaster tools -->
+    <meta name="msvalidate.01" content="BC72728F899DD0C341E344FFDDC4BEB8" /> 
+
+
+</head>
+<body><header>
+
+    <nav>
+       <div class="topnav">
+           <a href="/" class="title">Greg Furlich</a>
+
+           <button type="button" class="nav-toggle" aria-label="Menu"
+                aria-expanded="false" aria-controls="site-links">&#9776;</button>
+
+           <div class="topnav-right">
+                <a href="/Research.html"><p>Research</p></a>
+                <a href="/Education.html"><p>Education</p></a>
+                <a href="/Projects.html"><p>Projects</p></a>
+                <a href="/Hobbies.html"><p>Hobbies</p></a>
+                <a href="/Applications.html"><p>Apps</p></a>
+                <a href="/Photography.html"><p>Photography</p></a>
+                <a href="https://www.colorado.edu/center/nsi/greg-furlich"><p><img id="CU" src="/assets/logos/cub.png"></p></a>
+                <a href="https://github.com/gfurlich/"><p><img id="github" src="/assets/logos/github.png"></p></a>
+                <a href="https://www.linkedin.com/in/greg-furlich/"><p><img id="linkedin" src="/assets/logos/in.png"></p></a>
+                <a href="mailto:greg.furlich@colorado.edu"><p><img id="mzil" src="/assets/logos/mail.png"></p></a>
+           </div>
+
+       </div>
+   </nav>
+
+   <script>
+    document.querySelector('.nav-toggle').addEventListener('click', function () {
+      var nav = this.closest('.topnav');
+      var open = nav.classList.toggle('open');
+      this.setAttribute('aria-expanded', open);
+    });
+  </script>
+  
+</header>
+<main class="page-content" aria-label="Content">
+      <div class="wrapper">
+        <article class="post">
+
+  <!-- <header class="post-header">
+    <h1 class="post-title">Greg Furlich Applications</h1>
+  </header> -->
+
+  <div class="post-content">
+    <div style="height: 10vh"></div>
+<h1>Applications</h1>
+<div style="height: 5vh"></div>
+
+<p>These are javascript applications I have been developing for my own use and hosted on this website. See my <a href="Hobbies.html#&lt;/&gt;">Hobbies</a> page for more on why I build them, and my <a href="https://github.com/gfurlich">github profile</a> and <a href="Projects.html">Projects</a> page for other work.</p>
+
+<contents>
+<b>Contents :</b>
+<br />
+<a href="#sky">Sky and Astronomy</a>
+<ul>
+    <li style="list-style-type: none"><a href="#starchart">Star Chart</a></li>
+    <li style="list-style-type: none"><a href="#solarsystem">Solar System</a></li>
+    <li style="list-style-type: none"><a href="#astroweather">Observing Conditions Report</a></li>
+    <li style="list-style-type: none"><a href="#almanac">Astronomer's Almanac</a></li>
+</ul>
+<a href="#space">Space and Satellites</a>
+<ul>
+    <li style="list-style-type: none"><a href="#issview">ISS Tracker</a></li>
+    <li style="list-style-type: none"><a href="#launches">Space Launch List</a></li>
+    <li style="list-style-type: none"><a href="#satview">Satellite Perspective Viewer</a></li>
+</ul>
+<a href="#wx">Weather and Earth Observation</a>
+<ul>
+    <li style="list-style-type: none"><a href="#fulldisk">Geostationary Fulldisk Viewer</a></li>
+    <li style="list-style-type: none"><a href="#mesoview">Geostationary Mesoscale Viewer</a></li>
+    <li style="list-style-type: none"><a href="#weather">Weather</a></li>
+</ul>
+<a href="#utility">Utilities</a>
+<ul>
+    <li style="list-style-type: none"><a href="#clock">Clock</a></li>
+</ul>
+<a href="#disclosure">AI Disclosure</a>
+</contents>
+
+<div id="sky" style="height: 10vh"></div>
+<h1 id="sky-and-astronomy">Sky and Astronomy</h1>
+
+<div id="starchart" style="height: 5vh"></div>
+<h2 id="star-chart"><a href="/apps/starchart.html">Star Chart</a></h2>
+
+<p>A star chart display that takes a topocentric geolocation and projects stars, planets, deep space objects, and satellites into the topocentric frame of the observer’s position. The user can toggle +/- 24 hrs to see these objects progress across the sky.</p>
+
+<div id="solarsystem" style="height: 5vh"></div>
+<h2 id="solar-system"><a href="/apps/solarsystem.html">Solar System</a></h2>
+
+<p>A top down visual of the location of planets, minor planets, and asteroid belts in orbit around the Sun. Includes an Earth-Moon inset to show the current moon phase as well as the Earth-Moon Lagrange points. The user can toggle through time and zoom in and out from the Sun to watch the planets and objects orbit.</p>
+
+<div id="astroweather" style="height: 5vh"></div>
+<h2 id="astronomers-observing-conditions-report"><a href="/apps/astroweather.html">Astronomer’s Observing Conditions Report</a></h2>
+
+<p>A report on the local weather and atmospheric conditions that will impact night observations.</p>
+
+<div id="almanac" style="height: 5vh"></div>
+<h2 id="astronomers-almanac"><a href="/apps/almanac.html">Astronomer’s Almanac</a></h2>
+
+<p>A display of astronomy information including astronomical date and time; sun and twilight; moon phase; seasons; planets; meteor showers; and upcoming eclipses.</p>
+
+<div id="space" style="height: 10vh"></div>
+<h1 id="space-and-satellites">Space and Satellites</h1>
+
+<div id="issview" style="height: 5vh"></div>
+<h2 id="iss-tracker"><a href="/apps/issview.html">ISS Tracker</a></h2>
+
+<p>Tracks the current location of the International Space Station (ISS) given the latest Two Line Element (TLE) from CelesTrak. Visualized as either a globe or a ground track. Includes orbital elements and live feeds from the station.</p>
+
+<div id="launches" style="height: 5vh"></div>
+<h2 id="space-launch-list"><a href="/apps/launches.html">Space Launch List</a></h2>
+
+<p>A display of the upcoming space launch schedule for the week with useful information on each launch. The primary source is Launch Library 2 by TheSpaceDevs.</p>
+
+<div id="satview" style="height: 5vh"></div>
+<h2 id="satellite-perspective-viewer"><a href="/apps/satview.html">Satellite Perspective Viewer</a></h2>
+
+<p>A visualization tool for configuring a satellite’s location, payload line of sight, and payload field of view or detector and optics specs. Location is defined in Latitude, Longitude, and Altitude (LLA), line of sight in Azimuth and Off-nadir angle, and field of view by angular extent.</p>
+
+<div id="wx" style="height: 10vh"></div>
+<h1 id="weather-and-earth-observation">Weather and Earth Observation</h1>
+
+<div id="fulldisk" style="height: 5vh"></div>
+<h2 id="geostationary-fulldisk-viewer"><a href="/apps/fulldisk.html">Geostationary Fulldisk Viewer</a></h2>
+
+<p>A display for checking the most recent full disk imagery from GOES East and West, Himawari, and EUMETSAT.</p>
+
+<div id="mesoview" style="height: 5vh"></div>
+<h2 id="geostationary-mesoscale-viewer"><a href="/apps/mesoview.html">Geostationary Mesoscale Viewer</a></h2>
+
+<p>A display of the current GOES Mesoscale Domain Sector (MDS) locations relative to space launch centers, plus other important information for geosynchronous weather satellites.</p>
+
+<div id="weather" style="height: 5vh"></div>
+<h2 id="weather"><a href="/apps/weather.html">Weather</a></h2>
+
+<p>A simple visualization tool for local weather information using NWS data. It lets me get weather from my own application instead of one with bulky advertisements or a paid subscription.</p>
+
+<div id="utility" style="height: 10vh"></div>
+<h1 id="utilities">Utilities</h1>
+
+<div id="clock" style="height: 5vh"></div>
+<h2 id="clock"><a href="/apps/clock.html">Clock</a></h2>
+
+<p>A simple clock!</p>
+
+<div id="disclosure" style="height: 10vh"></div>
+<h1 id="ai-disclosure">AI Disclosure</h1>
+
+<p>Claude and a bit of ChatGPT were used to assist in generating the javascript, css style, and visualizations in these applications under my direction and prompting. These models made mistakes in the initial code, which were identified and addressed. If any errors remain, please let me know!</p>
+
+<top id="go-to-top" title="Go to top"><a href="#">&#9650;<br />Back to Top</a></top>
+
+  </div>
+
+</article>
+
+      </div>
+    </main><footer class="site-footer h-card">
+  <data class="u-url" href="/"></data>
+  <!--- Footer Content --->
+  	&copy Greg Furlich 2026 <br>
+  	All Rights Reserved<br>
+</footer>
+</body>
+
+</html>
