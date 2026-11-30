@@ -102,7 +102,9 @@
       renderDaily(daily.properties.periods);
       renderHourly(hourly.properties.periods.slice(0, 24));
       renderAlerts(alerts);
+      renderRoad(lat, lon, p, alerts, hourly.properties.periods.slice(0, 24));
       renderMap(lat, lon);
+      renderRadarGif(p.radarStation);
       renderGraph(lat, lon, p);
 
       // Current conditions come from the nearest station that reports.
@@ -165,7 +167,7 @@
     card.hidden = false;
   }
 
-  /* ---------- radar + sky cover map (Leaflet) ---------- */
+  /* ---------- interactive radar map (Leaflet + NWS ArcGIS image service) ---------- */
 
   // NWS time-enabled radar image service (MRMS base reflectivity, Web Mercator)
   const RADAR_SVC =
@@ -173,24 +175,10 @@
   const RADAR_FRAMES = 12;      // number of animation frames
   const RADAR_STEP_MIN = 5;     // minutes between frames
   const RADAR_OPACITY = 0.75;
-
-  // Sky cover is built by sampling NWS point forecasts on a lattice that spans the
-  // current map view (padded 10%), then interpolating between the sample points.
-  const SKY_COLS = 8;           // lattice columns; rows follow the map's aspect ratio
-  const SKY_MIN_ROWS = 4;
-  const SKY_MAX_ROWS = 8;       // worst case 8 x 8 = 64 samples (~128 requests, cached)
-  const SKY_HOURS = 24;         // forecast hours to animate
-  const SKY_MIN_ZOOM = 6;       // zoomed out further than this is too coarse to be useful
-  const SKY_CONCURRENCY = 6;
   const FRAME_MS = 600;
 
   let map = null, marker = null, lastKey = null, programmatic = false;
-  let mode = "radar";
-  let frames = [], frameIdx = 0, playTimer = null, moveTimer = null;
-  let skyData = null, skyOverlay = null, skyDots = null, skyToken = 0;
-  let osmLayer = null;
-  const pointCache = new Map();   // "lat,lon" -> gridpoint URL
-  const gridCache = new Map();    // gridpoint URL -> Map(hour ms -> sky cover %)
+  let frames = [], frameIdx = 0, playTimer = null, moveTimer = null, radarToken = 0;
 
   function setMapStatus(msg, isError) {
     const e = $("wx-map-status");
@@ -215,8 +203,6 @@
     stopPlay();
     frames.forEach((f) => f.dispose && f.dispose());
     frames = [];
-    if (skyOverlay) { map.removeLayer(skyOverlay); skyOverlay = null; }
-    if (skyDots) { map.removeLayer(skyDots); skyDots = null; }
     $("wx-slider").max = 0;
     $("wx-frame-label").textContent = "";
   }
@@ -232,14 +218,13 @@
   function startFrames(list) {
     frames = list;
     $("wx-slider").max = list.length - 1;
-    showFrame(list.length - 1 > 0 && mode === "radar" ? list.length - 1 : 0);
+    showFrame(list.length - 1);
     play();
   }
 
-  /* ----- radar ----- */
-
   async function loadRadar() {
     clearFrames();
+    const token = ++radarToken;
     setMapStatus("Loading radar…");
 
     // newest time the service has; fall back to "now - 10 min" if the lookup fails
@@ -250,7 +235,7 @@
       end = info.timeInfo.timeExtent[1];
     } catch (_) { /* keep fallback */ }
 
-    if (mode !== "radar") return;           // user switched layers while we waited
+    if (token !== radarToken) return;       // a newer request superseded this one
 
     // Request each frame for exactly the current map view, in Web Mercator.
     const b = map.getBounds();
@@ -282,229 +267,23 @@
     startFrames(list);
   }
 
-  /* ----- sky cover ----- */
-
-  // "validTime": "2026-11-22T18:00:00+00:00/PT3H" series -> Map(hour ms -> value)
-  function expandHourly(values) {
-    const m = new Map();
-    values.forEach(({ validTime, value }) => {
-      const [startStr, dur] = validTime.split("/");
-      const start = Date.parse(startStr);
-      const d = /(\d+)D/.exec(dur), hh = /(\d+)H/.exec(dur);
-      const hours = (d ? +d[1] * 24 : 0) + (hh ? +hh[1] : 0) || 1;
-      for (let k = 0; k < hours; k++) m.set(start + k * 3600000, value);
-    });
-    return m;
-  }
-
-  // Sky cover series for one lat/lon. Each sample looks up its own forecast office/grid cell,
-  // so the lattice can cross office boundaries.
-  async function fetchSkyAt(lat, lon) {
-    const key = `${lat},${lon}`;
-    try {
-      let url = pointCache.get(key);
-      if (url === undefined) {
-        const pt = await getJSON(`${API}/points/${key}`);
-        url = pt.properties.forecastGridData;
-        pointCache.set(key, url);
-      }
-      let series = gridCache.get(url);
-      if (!series) {
-        const g = await getJSON(url);
-        series = expandHourly(g.properties.skyCover.values);
-        gridCache.set(url, series);
-      }
-      return series;
-    } catch (_) {
-      return null;                                   // outside NWS coverage, ocean, or request failed
-    }
-  }
-
-  async function fetchSky(token) {
-    const b = map.getBounds().pad(0.1);
-    const sw = L.CRS.EPSG3857.project(b.getSouthWest());
-    const ne = L.CRS.EPSG3857.project(b.getNorthEast());
-    const cols = SKY_COLS;
-    const aspect = (ne.y - sw.y) / (ne.x - sw.x);
-    const rows = Math.max(SKY_MIN_ROWS, Math.min(SKY_MAX_ROWS, Math.round(cols * aspect)));
-
-    // Lattice evenly spaced in Web Mercator so it lines up with the image overlay. Row 0 = north.
-    const nodes = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const x = sw.x + ((ne.x - sw.x) * c) / (cols - 1);
-        const y = ne.y - ((ne.y - sw.y) * r) / (rows - 1);
-        const ll = L.CRS.EPSG3857.unproject(L.point(x, y));
-        nodes.push({ lat: +ll.lat.toFixed(4), lon: +ll.lng.toFixed(4), series: null });
-      }
-    }
-
-    let next = 0, done = 0;
-    const worker = async () => {
-      while (next < nodes.length) {
-        if (token !== skyToken) return;              // superseded by a newer request
-        const n = nodes[next++];
-        n.series = await fetchSkyAt(n.lat, n.lon);
-        setMapStatus(`Sampling sky cover forecast… ${++done}/${nodes.length}`);
-      }
-    };
-    await Promise.all(Array.from({ length: SKY_CONCURRENCY }, worker));
-    if (token !== skyToken) return null;
-    if (nodes.every((n) => !n.series)) throw new Error("no sky cover data");
-
-    const start = Math.floor(Date.now() / 3600000) * 3600000;
-    const hours = Array.from({ length: SKY_HOURS }, (_, k) => start + k * 3600000);
-
-    const grids = hours.map((t) => {
-      const v = nodes.map((n) => { const x = n.series && n.series.get(t); return x == null ? null : x; });
-      const known = v.filter((x) => x !== null);
-      const mean = known.length ? known.reduce((a, c) => a + c, 0) / known.length : 0;
-      // fill gaps from known neighbours (3x3), else the overall mean
-      return v.map((x, idx) => {
-        if (x !== null) return x;
-        const r = Math.floor(idx / cols), c = idx % cols;
-        let sum = 0, cnt = 0;
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
-          const rr = r + dr, cc = c + dc;
-          if (rr < 0 || cc < 0 || rr >= rows || cc >= cols) continue;
-          const y = v[rr * cols + cc];
-          if (y !== null) { sum += y; cnt++; }
-        }
-        return cnt ? sum / cnt : mean;
-      });
-    });
-
-    return { hours, grids, nodes, rows, cols, bounds: b, aspect, cache: {} };
-  }
-
-  // Catmull-Rom cubic: smoother than bilinear, no diamond-shaped patches
-  const cr = (p0, p1, p2, p3, t) =>
-    0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
-
-  // White clouds that thicken with cover; overcast tends to light grey
-  function skyPixel(v) {
-    const t = v / 100;
-    const a = Math.pow(Math.max(0, (v - 8) / 92), 1.1) * 0.92;
-    const shade = 248 - 60 * t * t;
-    return [shade, shade + 3, shade + 8, a];
-  }
-
-  function skyDataURL(i) {
-    if (skyData.cache[i]) return skyData.cache[i];
-    const { rows, cols } = skyData, g = skyData.grids[i];
-    const W = 512, H = Math.max(64, Math.min(1024, Math.round(W * skyData.aspect)));
-    const cv = document.createElement("canvas");
-    cv.width = W; cv.height = H;
-    const ctx = cv.getContext("2d");
-    const img = ctx.createImageData(W, H);
-    const at = (r, c) => g[Math.max(0, Math.min(rows - 1, r)) * cols + Math.max(0, Math.min(cols - 1, c))];
-
-    for (let py = 0; py < H; py++) {
-      const fy = (py / (H - 1)) * (rows - 1);
-      const r1 = Math.min(Math.floor(fy), rows - 2), ty = fy - r1;
-      for (let px = 0; px < W; px++) {
-        const fx = (px / (W - 1)) * (cols - 1);
-        const c1 = Math.min(Math.floor(fx), cols - 2), tx = fx - c1;
-        const row = (r) => cr(at(r, c1 - 1), at(r, c1), at(r, c1 + 1), at(r, c1 + 2), tx);
-        let v = cr(row(r1 - 1), row(r1), row(r1 + 1), row(r1 + 2), ty);
-        v = Math.max(0, Math.min(100, v));
-        const [rr, gg, bb, aa] = skyPixel(v);
-        const o = (py * W + px) * 4;
-        img.data[o] = rr; img.data[o + 1] = gg; img.data[o + 2] = bb; img.data[o + 3] = aa * 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    return (skyData.cache[i] = cv.toDataURL("image/png"));
-  }
-
-  function updateDots(i) {
-    skyData.nodes.forEach((n, idx) => {
-      if (n.dot) n.dot.setTooltipContent(`${Math.round(skyData.grids[i][idx])}% sky cover`);
-    });
-  }
-
-  async function loadSky() {
-    clearFrames();
-    if (map.getZoom() < SKY_MIN_ZOOM) {
-      setMapStatus("Zoom in a little to see the sky cover forecast.", true);
-      return;
-    }
-
-    const token = ++skyToken;
-    // reuse the last sample if it still covers the view
-    if (!(skyData && skyData.bounds.contains(map.getBounds()))) {
-      skyData = null;
-      setMapStatus("Sampling sky cover forecast…");
-      try {
-        skyData = await fetchSky(token);
-      } catch (err) {
-        console.error(err);
-        setMapStatus("Couldn't load the sky cover forecast.", true);
-        return;
-      }
-      if (!skyData) return;                          // superseded
-    }
-    if (mode !== "sky" || token !== skyToken) return;
-    setMapStatus("");
-
-    skyOverlay = L.imageOverlay(skyDataURL(0), skyData.bounds, { opacity: 1, interactive: false }).addTo(map);
-    skyDots = L.layerGroup().addTo(map);
-    skyData.nodes.forEach((n) => {
-      n.dot = n.series
-        ? L.circleMarker([n.lat, n.lon], { radius: 3, weight: 1, color: "#fff", fillColor: "#fff", fillOpacity: 0.55 })
-            .bindTooltip("", { direction: "top" }).addTo(skyDots)
-        : null;
-    });
-
-    const list = skyData.hours.map((t, i) => ({
-      label: new Date(t).toLocaleString([], { weekday: "short", hour: "numeric" }) + (i === 0 ? " (now)" : ""),
-      show() { skyOverlay.setUrl(skyDataURL(i)); updateDots(i); }
-    }));
-    startFrames(list);
-  }
-
-  /* ----- map setup + glue ----- */
-
-  function refreshMap() {
-    skyData = null;                                  // forecasts change hourly; re-sample on refresh
-    gridCache.clear();
-    if (mode === "radar") loadRadar(); else loadSky();
-  }
-
-  function setMode(m) {
-    mode = m;
-    document.querySelectorAll(".wx-seg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
-    $("wx-legend-radar").hidden = m !== "radar";
-    $("wx-legend-sky").hidden = m !== "sky";
-    // darken the same OSM tiles in sky mode so the white clouds stand out (no extra tile provider)
-    map.getPane("tilePane").classList.toggle("wx-dark-tiles", m === "sky");
-    if (m === "radar") loadRadar(); else loadSky();
-  }
-
   function initMap(lat, lon) {
     map = L.map("wx-map", { scrollWheelZoom: false }).setView([lat, lon], 8);
-    osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 12,
-      attribution: "&copy; OpenStreetMap contributors | Radar &amp; forecast: NOAA/NWS"
+      attribution: "&copy; OpenStreetMap contributors | Radar: NOAA/NWS"
     }).addTo(map);
     marker = L.circleMarker([lat, lon], {
       radius: 6, color: "#fff", weight: 2, fillColor: "#b00020", fillOpacity: 1
     }).addTo(map);
 
-    // after the user pans/zooms: reload radar for the new view, or re-sample sky cover if the view left it
+    // reload radar for the new view after the user pans/zooms
     map.on("moveend", () => {
       if (programmatic) return;
-      if (mode === "radar") {
-        clearTimeout(moveTimer);
-        moveTimer = setTimeout(loadRadar, 400);
-      } else if (!(skyData && skyData.bounds.contains(map.getBounds()))) {
-        clearTimeout(moveTimer);
-        moveTimer = setTimeout(loadSky, 800);
-      }
+      clearTimeout(moveTimer);
+      moveTimer = setTimeout(loadRadar, 400);
     });
 
-    document.querySelectorAll(".wx-seg button").forEach((b) =>
-      b.addEventListener("click", () => setMode(b.dataset.mode)));
     $("wx-play").addEventListener("click", () => (playTimer ? stopPlay() : play()));
     $("wx-slider").addEventListener("input", (e) => { stopPlay(); showFrame(+e.target.value); });
   }
@@ -525,7 +304,28 @@
       }
     }
     lastKey = key;
-    refreshMap();
+    loadRadar();
+  }
+
+  /* ---------- NWS radar loop GIF (nearest radar station) ---------- */
+
+  let gifStation = null;
+
+  function setRadarGifSrc() {
+    if (!gifStation) return;
+    // time bucket = cache-buster that changes every 5 minutes
+    $("wx-radar-gif").src =
+      `https://radar.weather.gov/ridge/standard/${gifStation}_loop.gif?_=${Math.floor(Date.now() / 300000)}`;
+  }
+
+  function renderRadarGif(station) {
+    const card = $("wx-radar-card");
+    if (!station) { card.hidden = true; gifStation = null; return; }
+    gifStation = station;
+    $("wx-radar-title").textContent = `Radar loop (${station})`;
+    $("wx-radar-link").href = `https://radar.weather.gov/station/${station.toLowerCase()}/standard`;
+    card.hidden = false;
+    setRadarGifSrc();
   }
 
   /* ---------- rendering ---------- */
@@ -704,6 +504,116 @@
     });
   }
 
+  /* ---------- road conditions ---------- */
+
+  // State road-condition sites. Add more states here: { name, url(lat, lon), layers }.
+  const ROAD_SOURCES = {
+    CO: {
+      name: "COtrip",
+      layers: "incidents, road conditions, chain/traction laws, plow tracker",
+      url: (lat, lon) =>
+        "https://www.cotrip.org/?layers=traffic_incidents%2Croad_conditions%2Cchain%2Ftraction_law" +
+        `%2Cplow_tracker%2Cweather_alerts%2Cweather_radar&lat=${lat}&lng=${lon}&zoom=10`
+    }
+  };
+
+  // NWS alert types that affect driving
+  const ROAD_ALERT_RE =
+    /winter|snow|blizzard|ice|freez|sleet|wind|dust|fog|visib|flood|avalanche|squall|tornado|thunderstorm|hurricane|tropical/i;
+
+  const maxNum = (str) => Math.max(0, ...((String(str).match(/\d+/g) || []).map(Number)));
+  const popOf = (h) => (h.probabilityOfPrecipitation && h.probabilityOfPrecipitation.value) || 0;
+
+  // Forecast-derived hazards (an estimate, not official road conditions)
+  const ROAD_RULES = [
+    { label: "Snow or ice possible",
+      test: (h) => /snow|sleet|freezing|ice|wintry/i.test(h.shortForecast) || (popOf(h) >= 30 && h.temperature <= 34) },
+    { label: "Reduced visibility (fog, smoke or dust)",
+      test: (h) => /fog|smoke|dust|haze/i.test(h.shortForecast) },
+    { label: "Strong winds",
+      test: (h) => maxNum(h.windSpeed) >= 30 },
+    { label: "Thunderstorms",
+      test: (h) => /thunder/i.test(h.shortForecast) },
+    { label: "Wet roads",
+      test: (h) => popOf(h) >= 50 && h.temperature > 34 && !/snow|sleet|freezing|ice|wintry/i.test(h.shortForecast) }
+  ];
+
+  function fmtRange(startIso, endIso) {
+    const s = new Date(startIso), e = new Date(endIso);
+    const day = s.toDateString() === new Date().toDateString() ? "" : s.toLocaleDateString([], { weekday: "short" }) + " ";
+    return `${day}${fmtHour(startIso)} – ${fmtHour(endIso)}`;
+  }
+
+  function roadOutlook(hours) {
+    const runs = [];
+    ROAD_RULES.forEach((rule) => {
+      let i = 0;
+      while (i < hours.length) {
+        if (!rule.test(hours[i])) { i++; continue; }
+        let j = i;
+        while (j + 1 < hours.length && rule.test(hours[j + 1])) j++;
+        const slice = hours.slice(i, j + 1).map((x) => x.temperature);
+        runs.push({
+          label: rule.label,
+          start: hours[i].startTime,
+          end: hours[j].endTime || new Date(new Date(hours[j].startTime).getTime() + 3600000).toISOString(),
+          lo: Math.min(...slice), hi: Math.max(...slice)
+        });
+        i = j + 1;
+      }
+    });
+    return runs.sort((a, b) => new Date(a.start) - new Date(b.start));
+  }
+
+  function renderRoad(lat, lon, p, alertData, hours) {
+    const state = p.relativeLocation && p.relativeLocation.properties && p.relativeLocation.properties.state;
+    const src = ROAD_SOURCES[state];
+
+    // link to the state's road-condition map, centred on this location
+    const link = $("wx-road-link");
+    if (src) {
+      link.replaceChildren();
+      link.append(document.createTextNode(`Open ${src.name} for this area \u2197`));
+      link.append(el("small", "", `Live: ${src.layers}`));
+      link.href = src.url(lat, lon);
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+
+    // active NWS alerts that affect driving
+    const box = $("wx-road-alerts");
+    box.replaceChildren();
+    const feats = ((alertData && alertData.features) || []).filter((f) => ROAD_ALERT_RE.test(f.properties.event));
+    feats.forEach((f) => {
+      const a = f.properties;
+      const d = el("div", "wx-road-alert");
+      d.append(el("b", "", a.event));
+      if (a.expires) d.append(el("span", "", `until ${fmtDateTime(a.expires)}`));
+      box.append(d);
+    });
+
+    // forecast-derived outlook
+    const out = $("wx-road-outlook");
+    out.replaceChildren();
+    const runs = roadOutlook(hours);
+    if (!runs.length) {
+      out.append(el("p", "wx-road-clear", "No major road-weather concerns in the forecast for the next 24 hours."));
+    } else {
+      runs.forEach((r) => {
+        const row = el("div", "wx-road-row");
+        row.append(el("span", "wx-road-time", fmtRange(r.start, r.end)));
+        row.append(el("span", "", r.label));
+        row.append(el("span", "wx-road-temp", r.lo === r.hi ? `${r.lo}\u00b0F` : `${r.lo}\u2013${r.hi}\u00b0F`));
+        out.append(row);
+      });
+    }
+
+    $("wx-road-note").textContent = src
+      ? `The outlook is estimated from the NWS forecast, not official road conditions. For actual closures, chain laws and incidents use ${src.name} or dial 511.`
+      : "The outlook is estimated from the NWS forecast, not official road conditions. For closures and incidents, dial 511 or check your state's traveler information site.";
+  }
+
   /* ---------- events ---------- */
 
   $("wx-form").addEventListener("submit", (e) => {
@@ -719,8 +629,12 @@
   $("wx-graph").addEventListener("error", () => { $("wx-graph").hidden = true; $("wx-graph-msg").hidden = false; });
   $("wx-graph").addEventListener("load", () => { $("wx-graph").hidden = false; $("wx-graph-msg").hidden = true; });
 
-  // keep the radar loop fresh (the service updates about every 5 minutes)
-  setInterval(() => { if (map && mode === "radar") loadRadar(); }, 5 * 60 * 1000);
+  // fallback message if the radar GIF fails, hide it again when it loads
+  $("wx-radar-gif").addEventListener("error", () => { $("wx-radar-gif").hidden = true; $("wx-radar-msg").hidden = false; });
+  $("wx-radar-gif").addEventListener("load", () => { $("wx-radar-gif").hidden = false; $("wx-radar-msg").hidden = true; });
+
+  // keep both radar views fresh (the services update about every 5 minutes)
+  setInterval(() => { if (map) loadRadar(); setRadarGifSrc(); }, 5 * 60 * 1000);
 
   locate();
 })();
