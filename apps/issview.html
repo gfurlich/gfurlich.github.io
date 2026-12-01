@@ -137,21 +137,23 @@
       </div>
     </div>
 
-    <div class="gv-globe-wrap" id="iss-globe-wrap" data-texture="/assets/data/blue_marble_topo_bathy.jpg">
+    <div class="gv-globe-wrap" id="iss-globe-wrap" data-texture="/assets/data/blue_marble_topo_bathy.jpg"
+         data-night="/assets/data/earth_lights.jpg">
       <canvas id="iss-globe-canvas" class="iss-globe-canvas" width="512" height="512"></canvas>
       <svg id="iss-globe-svg" viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg"></svg>
     </div>
     <div class="gv-globe-wrap" id="iss-flat-wrap" style="display:none;cursor:default">
+      <canvas id="iss-flat-canvas" class="iss-globe-canvas" width="1000" height="500"></canvas>
       <svg id="iss-flat-svg" viewBox="0 0 1000 500" xmlns="http://www.w3.org/2000/svg"></svg>
     </div>
 
     <div class="gv-foot">
       <div class="gv-legend">
-        <div class="gv-legend-item"><div class="gv-swatch" style="background:rgba(247,212,109,1.0)""></div> ISS</div>
+        <div class="gv-legend-item"><div class="gv-swatch" style="background:#ff5a5a"></div> ISS</div>
         <div class="gv-legend-item"><div class="gv-swatch" style="background:rgba(255,255,255,0.35)"></div> Past 45 min</div>
         <div class="gv-legend-item"><div class="gv-swatch" style="border-top:2px dashed #ff9a9a;height:0"></div> Next 95 min</div>
         <div class="gv-legend-item"><div class="gv-swatch" style="background:rgba(255,90,90,0.15);border:1.5px solid #ff5a5a"></div> Visibility footprint</div>
-        <div class="gv-legend-item"><div class="gv-swatch" style="background:#ffe050;width:10px"></div> Solar subpoint</div>
+        <div class="gv-legend-item"><div class="gv-swatch" style="background:#ffe050;width:10px"></div> Subsolar point</div>
       </div>
       <div class="gv-fetch-status" id="iss-fetch-status">Loading TLE…</div>
     </div>
@@ -189,9 +191,9 @@
     <strong>Data Sources &amp; Notes:</strong><br>
     <a href="https://celestrak.org/NORAD/elements/">CelesTrak</a> GP/TLE data for the ISS (refreshed every 6 h)<br>
     <a href="https://github.com/shashwatak/satellite-js">satellite.js</a> SGP4 propagation. ECI is TEME; ECEF is TEME rotated by GMST (no polar motion).<br>
-    <a href="https://science.nasa.gov/earth/earth-observatory/collections/blue-marble/">NASA Blue Marble, Next Generation:</a> Topography and Bathymetry imagery.<br>
-    <a href="https://www.naturalearthdata.com/">Natural Earth:</a> Lakes, rivers, states and provinces vecotr dataset.<br>
-    <b>Eclipse:</b> conical shadow model using the apparent angular radii of Earth and Sun as seen from the ISS.<br>
+    <a href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">Blue Marble: Next Generation | Base Map with Topography and Bathymetry</a> Base image for the globe displaying composties of topography and bathymetry of the Earth.<br>
+    <a href="https://svs.gsfc.nasa.gov/30003">Earth's City Lights</a> Earth at night from Defense Meteorological Satellite Program (DMSP) Operational Linescan System (OLS). Credit: NASA/Goddard Space Flight Center. <br>
+    Eclipse: conical shadow model using the apparent angular radii of Earth and Sun as seen from the ISS.
   </div>
 
 </div><!-- /gv -->

@@ -154,9 +154,8 @@
     L.bg.selectAll('*').remove();
     var textured = !!tex && bmOn;
     if (flat) {
-      L.bg.append('rect').attr('width', 1000).attr('height', 500).attr('fill', '#04080f');
-      if (textured) L.bg.append('image').attr('href', texUrl).attr('width', 1000).attr('height', 500)
-        .attr('preserveAspectRatio', 'none');
+      /* Textured flat map is painted on the canvas behind this SVG */
+      if (!textured) L.bg.append('rect').attr('width', 1000).attr('height', 500).attr('fill', '#04080f');
     } else {
       /* Globe texture is painted on the canvas behind this SVG */
       if (!textured) L.bg.append('circle').attr('cx', CX).attr('cy', CY).attr('r', scale).attr('fill', '#04080f');
@@ -194,7 +193,8 @@
     if (anti[0] > 180) anti[0] -= 360;
     L.night.selectAll('*').remove();
     addPath(L.night, d3.geoCircle().center(anti).radius(90)(), path,
-      { fill: 'rgba(0,5,20,0.55)', stroke: 'rgba(180,210,255,0.55)', 'stroke-width': 1.4 });
+      { fill: (textured && nightTex) ? 'none' : 'rgba(0,5,20,0.55)',
+        stroke: 'rgba(180,210,255,0.55)', 'stroke-width': 1.4 });
 
     if (!lastState) return;
     var st = lastState;
@@ -276,22 +276,47 @@
      image. The flat view just uses the image directly. */
   var gwrapEl = document.getElementById('iss-globe-wrap');
   var texUrl = gwrapEl.getAttribute('data-texture');
-  var tex = null;
+  var tex = null, nightTex = null;
+  var nightUrl = gwrapEl.getAttribute('data-night');
   var tcv = document.getElementById('iss-globe-canvas');
+  var fcv = document.getElementById('iss-flat-canvas');
   var TW = 2048, TH = 1024;
 
-  function loadTexture() {
+  function loadImg(url, done) {
     var img = new Image();
     img.onload = function () {
       try {
         var c = document.createElement('canvas'); c.width = TW; c.height = TH;
         var x = c.getContext('2d'); x.drawImage(img, 0, 0, TW, TH);
-        tex = x.getImageData(0, 0, TW, TH).data;
+        done(x.getImageData(0, 0, TW, TH).data);
         redraw();
       } catch (e) { console.warn('Texture unreadable (cross-origin?):', e.message); }
     };
-    img.onerror = function () { console.warn('Texture not found:', texUrl); };
-    img.src = texUrl;
+    img.onerror = function () { console.warn('Texture not found:', url); };
+    img.src = url;
+  }
+  function loadTexture() {
+    loadImg(texUrl, function (d) { tex = d; });
+    loadImg(nightUrl, function (d) { nightTex = d; });
+  }
+
+  /* Write one pixel: day image, night image, or a blend across the terminator. */
+  function put(d, o, ti, w) {
+    if (w <= 0) { d[o] = tex[ti]; d[o + 1] = tex[ti + 1]; d[o + 2] = tex[ti + 2]; }
+    else if (w >= 1) { d[o] = nightTex[ti]; d[o + 1] = nightTex[ti + 1]; d[o + 2] = nightTex[ti + 2]; }
+    else {
+      var a = 1 - w;
+      d[o] = tex[ti] * a + nightTex[ti] * w;
+      d[o + 1] = tex[ti + 1] * a + nightTex[ti + 1] * w;
+      d[o + 2] = tex[ti + 2] * a + nightTex[ti + 2] * w;
+    }
+    d[o + 3] = 255;
+  }
+  /* cosZ = cosine of solar zenith angle; ~0.08 to -0.08 is the twilight band */
+  function nightWeight(cz) {
+    if (!nightTex) return 0;
+    var w = (0.08 - cz) / 0.16;
+    return w < 0 ? 0 : (w > 1 ? 1 : w);
   }
 
   function drawTexture() {
@@ -301,6 +326,11 @@
     var out = ctx.createImageData(N, N), d = out.data;
     var lon0 = -rotation[0] * D2R, lat0 = -rotation[1] * D2R;
     var sl = Math.sin(lat0), cl = Math.cos(lat0);
+    /* Sun direction in the globe's view frame (x east, y north, z toward viewer) */
+    var sun = sunInfo(Date.now()), sLat = sun.lat * D2R, dL = sun.lon * D2R - lon0;
+    var sx = Math.cos(sLat) * Math.sin(dL);
+    var sy = cl * Math.sin(sLat) - sl * Math.cos(sLat) * Math.cos(dL);
+    var sz = sl * Math.sin(sLat) + cl * Math.cos(sLat) * Math.cos(dL);
     for (var j = 0; j < N; j++) {
       var py = -((j + 0.5) * k - CY) / scale;
       for (var i = 0; i < N; i++) {
@@ -313,8 +343,25 @@
         var u = lon / (2 * Math.PI) + 0.5; u -= Math.floor(u);
         var v = 0.5 - lat / Math.PI;
         var ti = (Math.min(TH - 1, (v * TH) | 0) * TW + ((u * TW) | 0)) * 4;
-        var o = (j * N + i) * 4;
-        d[o] = tex[ti]; d[o + 1] = tex[ti + 1]; d[o + 2] = tex[ti + 2]; d[o + 3] = 255;
+        put(d, (j * N + i) * 4, ti, nightWeight(px * sx + py * sy + z * sz));
+      }
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+
+  function drawFlatTexture() {
+    var ctx = fcv.getContext('2d'), W = fcv.width, H = fcv.height;
+    if (!tex || !bmOn) { ctx.clearRect(0, 0, W, H); return; }
+    var sun = sunInfo(Date.now()), ssl = Math.sin(sun.lat * D2R), csl = Math.cos(sun.lat * D2R);
+    var colCos = new Float32Array(W);
+    for (var i = 0; i < W; i++) colCos[i] = Math.cos((((i + 0.5) / W) * 360 - 180 - sun.lon) * D2R);
+    var out = ctx.createImageData(W, H), d = out.data;
+    for (var j = 0; j < H; j++) {
+      var lat = (0.5 - (j + 0.5) / H) * Math.PI, sinL = Math.sin(lat), cosL = Math.cos(lat);
+      var row = Math.min(TH - 1, (((j + 0.5) / H) * TH) | 0) * TW;
+      for (var x = 0; x < W; x++) {
+        var ti = (row + ((((x + 0.5) / W) * TW) | 0)) * 4;
+        put(d, (j * W + x) * 4, ti, nightWeight(sinL * ssl + cosL * csl * colCos[x]));
       }
     }
     ctx.putImageData(out, 0, 0);
@@ -327,6 +374,7 @@
   }
   function drawFlat() {
     var proj = d3.geoEquirectangular().scale(1000 / (2 * Math.PI)).translate([500, 250]);
+    drawFlatTexture();
     drawScene(flatLayers, proj, true);
   }
   function redraw() { if (view === 'globe') drawGlobe(); else drawFlat(); }

@@ -846,7 +846,7 @@ table.gv-table td.iss-val { text-align: right; font-variant-numeric: tabular-num
 
 .iss-globe-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
-#iss-globe-svg { position: relative; }
+#iss-globe-svg, #iss-flat-svg { position: relative; }
 
 .recipe-card { margin: 2rem auto; padding: 2rem 2.5rem; font-size: 15px; line-height: 1.7; }
 
