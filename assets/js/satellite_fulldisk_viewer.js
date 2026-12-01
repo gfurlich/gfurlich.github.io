@@ -29,26 +29,56 @@
     },
     msg: {
       type:     'img',
-      name:     'Meteosat-12 (MSG)',
+      name:     'Meteosat-12 (MTG-I1)',
       detail:   '0° · Europe, Africa & Atlantic · EUMETSAT',
-      tags:     ['Natural Colour', '~15 min'],
-      url:      'https://eumetview.eumetsat.int/static-images/latestImages/EUMETSAT_MSG_RGBNatColourEnhncd_FullResolution.jpg',
-      cadence:  15,
-      credit:   'EUMETSAT · MSG Natural Colour Enhanced',
-      note:     'Updates approximately every 15 minutes (free-tier image)',
-      provider: 'https://eumetview.eumetsat.int',
+      tags:     ['GEOColour', '~10 min'],
+      url:      'https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.3.0&request=GetMap' +
+                '&layers=mtg_fd:rgb_geocolour,backgrounds:ne_10m_coastline,backgrounds:ne_boundary_lines_land' +
+                '&bbox=-6500000,-6500000,6500000,6500000&width=1800&height=1800' +
+                '&srs=AUTO:97004,9001,0,0&styles=&format=image/jpeg&bgcolor=0x000000',
+      cadence:  10,
+      credit:   'EUMETSAT · MTG-I FCI GeoColour RGB, coastlines overlay',
+      note:     'Updates approximately every 10 minutes (EUMETView WMS)',
+      provider: 'https://view.eumetsat.int',
     },
     iodc: {
       type:     'img',
       name:     'Meteosat IODC',
       detail:   '45.5°E · Indian Ocean, Middle East & East Africa · EUMETSAT',
       tags:     ['Natural Colour', '~15 min'],
-      url:      'https://eumetview.eumetsat.int/static-images/latestImages/EUMETSAT_MSGIODC_RGBNatColourEnhncd_FullResolution.jpg',
+      url:      'https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.3.0&request=GetMap' +
+                '&layers=msg_iodc:rgb_naturalenhncd,backgrounds:ne_10m_coastline,backgrounds:ne_boundary_lines_land' +
+                '&bbox=-6500000,-6500000,6500000,6500000&width=1800&height=1800' +
+                '&srs=AUTO:97004,9001,45.5,0&styles=&format=image/jpeg&bgcolor=0x000000',
       cadence:  15,
-      credit:   'EUMETSAT · MSG IODC Natural Colour Enhanced',
-      note:     'Updates approximately every 15 minutes (free-tier image)',
-      provider: 'https://eumetview.eumetsat.int',
+      credit:   'EUMETSAT · MSG IODC Natural Enhanced Colour RGB',
+      note:     'Updates approximately every 15 minutes (EUMETView WMS)',
+      provider: 'https://view.eumetsat.int',
     },
+    // msg: {
+    //   type:     'img',
+    //   name:     'Meteosat-12 (MSG)',
+    //   detail:   '0° · Europe, Africa & Atlantic · EUMETSAT',
+    //   tags:     ['Natural Colour', '~15 min'],
+    //   url:      'https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.3.0&request=GetMap&layers=mtg_fd:rgb_geocolour,mtg_fd:li_afa,backgrounds:ne_10m_coastline,backgrounds:ne_boundary_lines_land&bbox=-6500000,-6500000,6500000,6500000&width=3600&height=3600&srs=AUTO:97004,9001,0,0&styles=&format=image/jpeg&bgcolor=0x000000',
+    //   // url:      'https://eumetview.eumetsat.int/static-images/latestImages/EUMETSAT_MSG_RGBNatColourEnhncd_FullResolution.jpg',
+    //   cadence:  15,
+    //   credit:   'EUMETSAT · MSG Natural Colour Enhanced',
+    //   note:     'Updates approximately every 15 minutes (free-tier image)',
+    //   provider: 'https://eumetview.eumetsat.int',
+    // },
+    // iodc: {
+    //   type:     'img',
+    //   name:     'Meteosat IODC',
+    //   detail:   '45.5°E · Indian Ocean, Middle East & East Africa · EUMETSAT',
+    //   tags:     ['Natural Colour', '~15 min'],
+    //   url:      'https://view.eumetsat.int/geoserver/ows?service=WMS&request=GetMap&version=1.3.0&layers=msg_iodc:rgb_natural&styles=&format=image/geotiff&crs=EPSG:4326&bbox=-77,-35.5,77,118.5&width=800&height=800',
+    //   // url:      'https://eumetview.eumetsat.int/static-images/latestImages/EUMETSAT_MSGIODC_RGBNatColourEnhncd_FullResolution.jpg',
+    //   cadence:  15,
+    //   credit:   'EUMETSAT · MSG IODC Natural Colour Enhanced',
+    //   note:     'Updates approximately every 15 minutes (free-tier image)',
+    //   provider: 'https://eumetview.eumetsat.int',
+    // },
     h9: {
       type:     'img',
       name:     'Himawari-9',
@@ -196,7 +226,8 @@
   ══════════════════════════════════════════════════════ */
   function loadImg(sat) {
     var cb  = Math.floor(Date.now() / (sat.cadence * 60 * 1000));
-    var url = sat.url + '?cb=' + cb;
+    var sep = sat.url.indexOf('?') === -1 ? '?' : '&';
+    var url = sat.url + sep + 'cb=' + cb;
 
     hideError();
     showLayer('img');
