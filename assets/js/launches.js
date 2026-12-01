@@ -14,7 +14,13 @@
   const countEl   = document.getElementById('launch-count');
   const timeEl    = document.getElementById('fetch-time');
   const maps      = {};   // mapId → Leaflet instance
- 
+
+  /* == Cache config ============================== */
+  // Responses are cached in this browser's localStorage so reloads and repeat
+  // visits don't spend Launch Library requests (free tier: 15 req/hr per IP).
+  const LS_KEY = 'launches-live-cache-v1';
+  const LS_TTL = 30 * 60 * 1000;   // reuse a live fetch for 30 min
+
   /* == Helpers =================================== */
  
   function esc(s) {
@@ -304,6 +310,27 @@
     </article>`;
   }
  
+  /* == Leaflet loader =========================== */
+  let leafletPromise = null;
+  function ensureLeaflet() {
+    if (window.L) return Promise.resolve();
+    if (leafletPromise) return leafletPromise;
+    leafletPromise = new Promise((resolve, reject) => {
+      if (!document.querySelector('link[href*="leaflet"]')) {
+        const css = document.createElement('link');
+        css.rel  = 'stylesheet';
+        css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css';
+        document.head.appendChild(css);
+      }
+      const js = document.createElement('script');
+      js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js';
+      js.onload  = () => window.L ? resolve() : reject(new Error('Leaflet missing after load'));
+      js.onerror = () => { leafletPromise = null; reject(new Error('Leaflet script failed')); };
+      document.head.appendChild(js);
+    });
+    return leafletPromise;
+  }
+
   /* == Map init (lazy, on expand) =============== */
   window.toggleCard = function (cardId) {
     const card = document.getElementById(cardId);
@@ -326,37 +353,44 @@
 
     if (isNaN(lat) || isNaN(lon)) return;
 
-    // Wait for the browser to paint display:block before Leaflet measures the container.
-    // Two rAF calls ensure we're past the paint, then a short delay covers any CSS transition.
-    requestAnimationFrame(() => {
+    // Load Leaflet on demand (no-op if the layout already provides it), then wait
+    // for the browser to paint display:block before Leaflet measures the container.
+    ensureLeaflet().then(() => {
       requestAnimationFrame(() => {
-        setTimeout(() => {
-          if (!window.L) return;
-          const el = document.getElementById(mapId);
-          if (!el) return;
-          const map = L.map(mapId, { zoomControl: true, scrollWheelZoom: false })
-                       .setView([lat, lon], 9);
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-            maxZoom: 18
-          }).addTo(map);
-          const icon = L.divIcon({
-            className: '',
-            html: '<div class="launch-marker"></div>',
-            iconSize: [10, 10], iconAnchor: [5, 5]
-          });
-          L.marker([lat, lon], { icon }).addTo(map);
-          maps[mapId] = map;
-          map.invalidateSize();
-        }, 50);
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            const el = document.getElementById(mapId);
+            if (!el || maps[mapId]) return;
+            const map = L.map(mapId, { zoomControl: true, scrollWheelZoom: false })
+                         .setView([lat, lon], 9);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+              attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+              maxZoom: 18
+            }).addTo(map);
+            const icon = L.divIcon({
+              className: '',
+              html: '<div class="launch-marker"></div>',
+              iconSize: [10, 10], iconAnchor: [5, 5]
+            });
+            L.marker([lat, lon], { icon }).addTo(map);
+            maps[mapId] = map;
+            map.invalidateSize();
+          }, 50);
+        });
       });
+    }).catch(err => {
+      console.error('Leaflet failed to load', err);
+      const el = document.getElementById(mapId);
+      if (el) el.innerHTML = '<div class="lc__map-nocoords">Map unavailable</div>';
     });
   };
  
   /* == Render ==================================== */
-  function render(launches) {
+  function render(launches, meta) {
     countEl.textContent = launches.length;
-    timeEl.textContent  = 'Updated ' + new Date().toLocaleTimeString();
+    timeEl.textContent  = meta && meta.label
+      ? meta.label
+      : 'Updated ' + new Date().toLocaleTimeString();
  
     if (!launches.length) {
       container.innerHTML = `<div class="lp__state"><p>No launches found in the next 7 days.</p></div>`;
@@ -419,19 +453,73 @@
     countdownInterval = setInterval(tick, 1000);
   }
 
-  /* == Fetch ===================================== */
-  fetch(`${API}?${params}`)
-    .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-    .then(d => render(d.results || []))
-    .catch(err => {
-      console.error(err);
-      container.innerHTML = `
-        <div class="lp__state lp__state--error">
-          <p>Failed to load — API rate limit (15 req/hr) may be reached.</p>
-          <p style="margin-top:0.5rem">Try again in a few minutes or
-            <a href="https://ll.thespacedevs.com/2.3.0/launches/upcoming/"
-               target="_blank" style="color:var(--green)">view the raw API →</a></p>
-        </div>`;
-      countEl.textContent = '!';
-    });
+  /* == Data loading (cache file → localStorage → live API) == */
+  function inWindow(l) {
+    if (!l.net) return false;
+    const t = new Date(l.net).getTime();
+    return t >= now.getTime() && t <= end.getTime();
+  }
+
+  function fmtAge(ts) {
+    const mins = Math.round((Date.now() - ts) / 60000);
+    if (mins < 2)  return 'just now';
+    if (mins < 90) return mins + ' min ago';
+    return Math.round(mins / 60) + ' h ago';
+  }
+
+  // Returns the stored copy, or null. Pass ignoreAge=true to accept an expired copy.
+  function loadLocal(ignoreAge) {
+    try {
+      const d = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      if (d && Array.isArray(d.results) && (ignoreAge || Date.now() - d.ts < LS_TTL)) return d;
+    } catch (e) {}
+    return null;
+  }
+
+  function saveLocal(results) {
+    try { localStorage.setItem(LS_KEY, JSON.stringify({ ts: Date.now(), results })); } catch (e) {}
+  }
+
+  async function loadLive() {
+    const r = await fetch(`${API}?${params}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const results = d.results || [];
+    saveLocal(results);
+    return { results, ts: Date.now() };
+  }
+
+  function showError(err) {
+    console.error(err);
+    container.innerHTML = `
+      <div class="lp__state lp__state--error">
+        <p>Failed to load — API rate limit (15 req/hr) may be reached.</p>
+        <p style="margin-top:0.5rem">Try again in a few minutes or
+          <a href="https://ll.thespacedevs.com/2.3.0/launches/upcoming/"
+             target="_blank" style="text-decoration:underline">view the raw API →</a></p>
+      </div>`;
+    countEl.textContent = '!';
+  }
+
+  (async function init() {
+    // 1. Fresh copy from this browser's cache
+    const fresh = loadLocal(false);
+    if (fresh) {
+      return render(fresh.results.filter(inWindow), { label: 'Cached · updated ' + fmtAge(fresh.ts) });
+    }
+
+    // 2. Live API
+    try {
+      const live = await loadLive();
+      render(live.results.filter(inWindow), { label: 'Live · updated ' + fmtAge(live.ts) });
+    } catch (err) {
+      // 3. Live failed (likely rate limit) → fall back to an expired cached copy
+      const stale = loadLocal(true);
+      if (stale) {
+        render(stale.results.filter(inWindow), { label: 'Stale cache · updated ' + fmtAge(stale.ts) });
+      } else {
+        showError(err);
+      }
+    }
+  })();
 })();
